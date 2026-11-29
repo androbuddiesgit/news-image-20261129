@@ -523,16 +523,48 @@ def build_page():
     return cv
 
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+MAX_BYTES = 1048576
+
+
+def check_png(data):
+    """Fail loudly unless data is a 1024x1024 PNG under the 1 MiB gate cap.
+
+    The encoder is deterministic, so a mismatch here means the code changed,
+    not the picture: fail instead of shipping a bad entry.png.
+    """
+    if len(data) > MAX_BYTES:
+        print(f"entry.png is {len(data)} bytes, past the 1 MiB gate cap",
+              file=sys.stderr)
+        return None
+    if data[:8] != PNG_SIGNATURE:
+        print("encoded output is not a PNG (bad signature)", file=sys.stderr)
+        return None
+    if len(data) < 33 or data[12:16] != b"IHDR":
+        print("encoded PNG has no IHDR chunk", file=sys.stderr)
+        return None
+    width, height = struct.unpack(">II", data[16:24])
+    if (width, height) != (WIDTH, HEIGHT):
+        print(f"encoded PNG is {width}x{height}, expected {WIDTH}x{HEIGHT}",
+              file=sys.stderr)
+        return None
+    return (width, height)
+
+
 def main():
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     os.makedirs(out_dir, exist_ok=True)
     cv = build_page()
     data = encode_png(cv.px, WIDTH, HEIGHT)
+    dims = check_png(data)
+    if dims is None:
+        return 1
     path = os.path.join(out_dir, "entry.png")
     with open(path, "wb") as fh:
         fh.write(data)
     digest = hashlib.sha256(data).hexdigest()
-    print("wrote %s (%d bytes, sha256 %s)" % (path, len(data), digest))
+    print("wrote %s (%d bytes, %dx%d PNG, sha256 %s)"
+          % (path, len(data), dims[0], dims[1], digest))
     return 0
 
 
